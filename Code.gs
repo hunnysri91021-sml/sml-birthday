@@ -28,7 +28,7 @@ var ADMIN_ONLY_ACTIONS = [
   'deleteCustomQuestion', 'bulkAddCustomQuestions', 'uploadPhoto',
   'seedPersons', 'getAuditLog', 'changePassword',
   'toggleHideWish', 'setActiveMonths', 'resetPoints', 'resetWishes',
-  'generateDefaultQuestions', 'getPersons'
+  'generateDefaultQuestions'
 ];
 
 function checkAuth(action, p) {
@@ -81,7 +81,6 @@ function doGet(e) {
     else if (action === 'getActiveMonths') result = getActiveMonths();
     else if (action === 'setActiveMonths') result = setActiveMonths(p);
     else if (action === 'getPersons')     result = getPersons();
-    else if (action === 'getPersonsPublic') result = getPersonsPublic();
     else if (action === 'addWishPoint')   result = addWishPoint(p);
     else if (action === 'addQuizPoint')   result = addQuizPoint(p);
     else if (action === 'getMonthlyLeaderboard') result = getMonthlyLeaderboard(p);
@@ -130,11 +129,7 @@ function doPost(e) {
     if (!auth.ok) return jsonOut({error: 'unauthorized', detail: auth.error});
 
     var result;
-    if (action === 'addWish')         result = addWish(p);
-    else if (action === 'addWishPoint') result = addWishPoint(p);
-    else if (action === 'saveGameScore') result = saveGameScore(p);
-    else if (action === 'addQuizPoint') result = addQuizPoint(p);
-    else if (action === 'uploadPhoto') result = uploadPhoto(p);
+    if (action === 'uploadPhoto') result = uploadPhoto(p);
     else if (action === 'addCustomQuestion')     result = addCustomQuestion(p);
     else if (action === 'updateCustomQuestion')  result = updateCustomQuestion(p);
     else if (action === 'deleteCustomQuestion')  result = deleteCustomQuestion(p);
@@ -162,11 +157,9 @@ function ensurePhotosSheet(ss) {
   var ws = ss.getSheetByName(SHEET_PHOTOS);
   if (!ws) {
     ws = ss.insertSheet(SHEET_PHOTOS);
-    ws.appendRow(['Code', 'PhotoUrl', 'FileId', 'UpdatedAt', 'PhotoData']);
+    ws.appendRow(['Code', 'PhotoUrl', 'FileId', 'UpdatedAt']);
     ws.setFrozenRows(1);
-    ws.getRange(1, 1, 1, 5).setBackground('#7BDFF2').setFontColor('#fff').setFontWeight('bold');
-  } else if (ws.getLastColumn() < 5) {
-    ws.getRange(1, 5).setValue('PhotoData').setBackground('#7BDFF2').setFontColor('#fff').setFontWeight('bold');
+    ws.getRange(1, 1, 1, 4).setBackground('#7BDFF2').setFontColor('#fff').setFontWeight('bold');
   }
   return ws;
 }
@@ -226,21 +219,17 @@ function uploadPhoto(p) {
   }
 
   var fileId = file.getId();
-  var driveUrl = 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w1000';
+  var photoUrl = 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w1000';
   var now = new Date();
 
-  // เก็บ base64 (photo ที่ resize มาแล้วจาก client, ~200px) ไว้ในชีทด้วย
-  // เพราะ Drive thumbnail URL ไม่ส่ง CORS header ทำให้ฝัง<canvas>/PDF ไม่ได้
-  // (ต้อง fetch ข้าม origin แบบ crossOrigin='anonymous' ซึ่ง Drive ไม่รองรับ)
-  // ใช้ base64 ตรงนี้แสดงผล/แปะลง PDF ได้ทันทีโดยไม่ติด CORS เลย
   if (rowIdx > 0) {
-    ws.getRange(rowIdx, 1, 1, 5).setValues([[code, driveUrl, fileId, now, photo]]);
+    ws.getRange(rowIdx, 1, 1, 4).setValues([[code, photoUrl, fileId, now]]);
   } else {
-    ws.appendRow([code, driveUrl, fileId, now, photo]);
+    ws.appendRow([code, photoUrl, fileId, now]);
   }
 
-  logAudit('admin', 'uploadPhoto', code, driveUrl, 'ok');
-  return {ok: true, photoUrl: photo, driveUrl: driveUrl, fileId: fileId};
+  logAudit('admin', 'uploadPhoto', code, photoUrl, 'ok');
+  return {ok: true, photoUrl: photoUrl, fileId: fileId};
 }
 
 function getPhotosMap() {
@@ -251,9 +240,7 @@ function getPhotosMap() {
   for (var i = 1; i < rows.length; i++) {
     var r = rows[i];
     if (!r[0]) continue;
-    // ใช้ base64 (คอลัมน์ PhotoData) เป็นหลัก เพื่อไม่ให้ติด CORS ตอน export PDF
-    // ถ้าเป็นข้อมูลเก่าที่อัปโหลดก่อนมีคอลัมน์นี้ ให้ fallback ไปใช้ Drive URL แทน
-    map[String(r[0])] = r[4] || r[1] || '';
+    map[String(r[0])] = r[1] || '';
   }
   return map;
 }
@@ -1020,25 +1007,6 @@ function getPersons() {
   return persons;
 }
 
-// สำหรับผู้ใช้ทั่วไป (ไม่ต้อง login) — คืนเฉพาะข้อมูลที่จำเป็นสำหรับแสดงปฏิทิน
-// ไม่มีวันที่เกิดที่แน่ชัด (day) เพื่อลดความเสี่ยง PDPA
-function getPersonsPublic() {
-  var full = getPersons();
-  return full
-    .filter(function(p) { return p.active; })
-    .map(function(p) {
-      return {
-        code:    p.code,
-        name:    p.name,
-        pos:     p.pos,
-        faction: p.faction,
-        month:   p.month,
-        day:     p.day,
-        photo:   p.photo
-      };
-    });
-}
-
 // ============================================================
 // ── POINTS ────────────────────────────────────────────────
 // ============================================================
@@ -1095,8 +1063,7 @@ function addWishPoint(p) {
   return {ok: true, earned: 1, totalPts: 1 + quizPts};
 }
 
-// POST (JSON body): {action:'addQuizPoint', name, senderEmpId, empId, month, score, total}
-// (เดิมเรียกผ่าน GET query string แต่ทำให้ชื่อภาษาไทยเพี้ยน จึงเปลี่ยนมาใช้ POST JSON)
+// GET: ?action=addQuizPoint&name=สมใจ&senderEmpId=90123&empId=90245&month=6&score=3&total=3
 function addQuizPoint(p) {
   var name        = (p.name  || '').trim();
   var senderEmpId = String(p.senderEmpId || '').trim();
@@ -1541,8 +1508,7 @@ function ensureGameScoresSheet(ss) {
   return ws;
 }
 
-// POST (JSON body): {action:'saveGameScore', empId, playerName, score, total}
-// (เดิมเรียกผ่าน GET query string แต่ทำให้ชื่อภาษาไทยเพี้ยน จึงเปลี่ยนมาใช้ POST JSON)
+// GET: ?action=saveGameScore&empId=90245&playerName=สมใจ&score=2&total=3
 // Upserts a row keyed by (EmpId, PlayerName).
 function saveGameScore(p) {
   var empId      = String(p.empId      || '').trim();
@@ -1806,120 +1772,164 @@ function resetAdminPasswordToDefault() {
 }
 
 // ============================================================
-// ── ONE-TIME CLEANUP: แก้ชื่อภาษาไทยที่เพี้ยน (mojibake) ในชีต Points/GameScores ──
-// เกิดจากบั๊กเก่าที่ saveGameScore/addQuizPoint เคยส่งชื่อผ่าน GET query string
-// (แก้ไปแล้วใน commit ก่อนหน้า — เปลี่ยนเป็น POST JSON) แต่แถวที่บันทึกไปก่อนแก้
-// ยังมีชื่อเพี้ยนค้างอยู่ในชีต ฟังก์ชันนี้แก้เฉพาะคอลัมน์ชื่อ (Name / PlayerName)
-// เท่านั้น — ไม่แตะคอลัมน์คะแนน/สถิติใดๆ เลย จึงมั่นใจได้ว่าคะแนนเดิมไม่เปลี่ยน
-//
-// v2: แทนที่จะ hardcode ข้อความเพี้ยน (ซึ่งเสี่ยงเพี้ยนซ้ำระหว่างขั้นตอน copy/paste
-// เข้า Apps Script) ฟังก์ชันนี้จะ:
-//   1. รวบรวม "ชื่อที่ถูกต้อง" ทั้งหมดที่มีอยู่แล้วในชีต (Persons, Wishes, และ
-//      แถวที่ยังไม่เพี้ยนใน Points/GameScores เอง)
-//   2. จำลองการเพี้ยนแบบเดียวกับบั๊กจริง (ไบต์ UTF-8 ช่วง 0x80–0x9F หายไประหว่าง
-//      decode) กับชื่อแต่ละชื่อ แล้วเทียบกับข้อความเพี้ยนจริงในเซลล์ ณ ขณะรัน
-//   3. ถ้าตรงกันเป๊ะ ถึงจะแก้ — ไม่เดา ไม่เขียนทับอะไรที่ไม่ชัวร์
-// ถ้ายังมีแถวเพี้ยนที่จับคู่ไม่ได้ จะ log รายการไว้ให้ดูใน View > Logs
-//
-// วิธีรัน: เปิด Apps Script editor (Extensions > Apps Script) เลือกฟังก์ชันนี้
-// จาก dropdown แล้วกด Run ครั้งเดียว ดูผลลัพธ์ได้ที่ View > Logs
-function fixMojibakeNames() {
-  // จำลองบั๊ก: เข้ารหัส UTF-8 แล้วทิ้งไบต์ต่อเนื่องที่มีค่า 0x80–0x9F ทิ้งไป
-  // จากนั้นตีความไบต์ที่เหลือเป็น Latin-1 (มายืนยันสูตรนี้แล้วว่าตรงกับของจริง 100%)
-  function simulateCorruption(name) {
-    var bytes = Utilities.newBlob(name, 'text/plain', 'x').getBytes();
-    var chars = [];
-    for (var i = 0; i < bytes.length; i++) {
-      var b = bytes[i] & 0xFF;
-      if (b >= 0x80 && b <= 0x9F) continue; // ไบต์ที่หายไปตามบั๊กจริง
-      chars.push(String.fromCharCode(b));
+// MS365 SharePoint BACKUP — ทำงานอัตโนมัติทุกวันที่ 1 ของเดือน
+// ต้องตั้งค่า Script Properties ก่อน:
+//   MS365_TENANT_ID     — Azure Tenant ID
+//   MS365_CLIENT_ID     — Azure App Client ID
+//   MS365_CLIENT_SECRET — Azure App Client Secret
+//   MS365_SITE_ID       — SharePoint Site ID (ดูจากขั้นตอน setup)
+//   MS365_DRIVE_ID      — SharePoint Document Library Drive ID
+//   MS365_FOLDER_PATH   — เช่น /SML-Birthday-Backup  (ต้องขึ้นต้นด้วย /)
+// ============================================================
+
+function getMS365AccessToken() {
+  var props = PropertiesService.getScriptProperties();
+  var tenantId = props.getProperty('MS365_TENANT_ID');
+  var clientId = props.getProperty('MS365_CLIENT_ID');
+  var clientSecret = props.getProperty('MS365_CLIENT_SECRET');
+
+  if (!tenantId || !clientId || !clientSecret) {
+    throw new Error('MS365 credentials not configured in Script Properties');
+  }
+
+  var url = 'https://login.microsoftonline.com/' + tenantId + '/oauth2/v2.0/token';
+  var payload = {
+    grant_type:    'client_credentials',
+    client_id:     clientId,
+    client_secret: clientSecret,
+    scope:         'https://graph.microsoft.com/.default'
+  };
+
+  var resp = UrlFetchApp.fetch(url, {
+    method: 'POST',
+    contentType: 'application/x-www-form-urlencoded',
+    payload: Object.keys(payload).map(function(k) {
+      return encodeURIComponent(k) + '=' + encodeURIComponent(payload[k]);
+    }).join('&'),
+    muteHttpExceptions: true
+  });
+
+  var result = JSON.parse(resp.getContentText());
+  if (!result.access_token) {
+    throw new Error('MS365 token error: ' + JSON.stringify(result));
+  }
+  return result.access_token;
+}
+
+function exportSheetToCSV(ss, sheetName) {
+  var ws = ss.getSheetByName(sheetName);
+  if (!ws) return null;
+  var data = ws.getDataRange().getValues();
+  if (!data.length) return '';
+  return data.map(function(row) {
+    return row.map(function(cell) {
+      var val = cell instanceof Date
+        ? Utilities.formatDate(cell, 'Asia/Bangkok', 'yyyy-MM-dd HH:mm:ss')
+        : String(cell);
+      // CSV escape: ถ้ามี , " หรือขึ้นบรรทัดใหม่ ให้ครอบด้วย "
+      if (val.indexOf(',') !== -1 || val.indexOf('"') !== -1 || val.indexOf('\n') !== -1) {
+        return '"' + val.replace(/"/g, '""') + '"';
+      }
+      return val;
+    }).join(',');
+  }).join('\r\n');
+}
+
+function backupToSharePoint() {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var siteId   = props.getProperty('MS365_SITE_ID');
+    var driveId  = props.getProperty('MS365_DRIVE_ID');
+    var folder   = (props.getProperty('MS365_FOLDER_PATH') || '/SML-Birthday-Backup').replace(/\/$/, '');
+
+    if (!siteId || !driveId) {
+      throw new Error('MS365_SITE_ID หรือ MS365_DRIVE_ID ยังไม่ได้ตั้งค่า');
     }
-    return chars.join('');
-  }
 
-  // ข้อความเพี้ยนจะไม่มีอักษรไทยจริงเหลืออยู่เลย แต่จะมีอักษร Latin-1 supplement
-  // (เช่น à, ¸, ¹, ª ฯลฯ) ปนอยู่ — ใช้เป็นตัวชี้วัดว่า "นี่คือแถวที่เพี้ยน"
-  function looksCorrupted(s) {
-    if (!s) return false;
-    if (/[฀-๿]/.test(s)) return false; // มีอักษรไทยจริง = ไม่เพี้ยน
-    return /[-ÿ]/.test(s);
-  }
+    var token = getMS365AccessToken();
+    var ss    = SpreadsheetApp.openById(SHEET_ID);
+    var now   = new Date();
+    var stamp = Utilities.formatDate(now, 'Asia/Bangkok', 'yyyy-MM');
 
-  var ss = SpreadsheetApp.openById(SHEET_ID);
+    // sheets ที่ backup (ไม่รวม AdminCreds, Sessions เพื่อความปลอดภัย)
+    var BACKUP_SHEETS = [
+      'Persons', 'Wishes', 'Points', 'GameScores',
+      'CustomQuestions', 'Monthly_Stats', 'Likes', 'AuditLog'
+    ];
 
-  var candidates = {};
-  // ชื่อที่ยืนยันแล้วจากรอบตรวจสอบก่อนหน้า (เทียบกับ log จริงที่รันได้) — ใส่ไว้เผื่อ
-  // การไล่หาชื่อ "สะอาด" จากชีตอื่นๆ ข้างล่างพลาดไปบางกรณี (เช่น ชื่อไปอยู่ในรูปแบบ/
-  // คอลัมน์ที่คาดไม่ถึง) ยังคงเทียบด้วยการจำลองบั๊กแบบเดียวกันทุกประการ ไม่ใช่การ
-  // เทียบ string เพี้ยนตรงๆ จึงไม่เสี่ยงจากปัญหาตัวอักษรเพี้ยนซ้ำระหว่างขั้นตอน
-  ['สกุล', 'สุรกิจ', 'พรรณเชษฐ์', 'เหมียวๆ', 'ปุณยนุช  ม่วงศรี', 'ดลลดา ใจแก้ว']
-    .forEach(function(n) { candidates[n] = true; });
-  function addCandidate(name) {
-    name = String(name || '').trim();
-    if (name && /[฀-๿]/.test(name) && !looksCorrupted(name)) candidates[name] = true;
-  }
+    // สร้าง Excel workbook โดยใช้ SpreadsheetApp copy แล้ว export เป็น xlsx
+    // วิธีนี้ถูกกว่าสร้าง xlsx เอง — Google Sheets มี export API
+    var ssId   = ss.getId();
+    var xlsxUrl = 'https://docs.google.com/spreadsheets/d/' + ssId
+                + '/export?format=xlsx&id=' + ssId;
+    var xlsxResp = UrlFetchApp.fetch(xlsxUrl, {
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true
+    });
 
-  var personsWs = ss.getSheetByName(SHEET_PERSONS);
-  if (personsWs) {
-    var pRows = personsWs.getDataRange().getValues();
-    for (var pi = 1; pi < pRows.length; pi++) {
-      addCandidate(pRows[pi][1]); // คอลัมน์ "ชื่อ" อย่างเดียว
-      if (pRows[pi][1] && pRows[pi][2]) addCandidate(pRows[pi][1] + ' ' + pRows[pi][2]); // "ชื่อ นามสกุล"
+    if (xlsxResp.getResponseCode() !== 200) {
+      throw new Error('Export xlsx ล้มเหลว: HTTP ' + xlsxResp.getResponseCode());
     }
-  }
 
-  var wishesWs = ss.getSheetByName(SHEET_WISHES);
-  if (wishesWs) {
-    var wRows = wishesWs.getDataRange().getValues();
-    var wIdx = makeIdx(wRows[0]);
-    // คอลัมน์ "Name" ในชีต Wishes คือชื่อผู้ส่งคำอวยพร (ดู ensureWishesSheet)
-    if (wIdx['Name'] !== undefined) {
-      for (var wi = 1; wi < wRows.length; wi++) addCandidate(wRows[wi][wIdx['Name']]);
+    var xlsxBytes = xlsxResp.getContent(); // byte array
+    var filename  = 'SML_Birthday_Backup_' + stamp + '.xlsx';
+
+    // Upload ไป SharePoint: PUT /drives/{driveId}/root:{folder}/{filename}:/content
+    var uploadUrl = 'https://graph.microsoft.com/v1.0/drives/' + driveId
+                  + '/root:' + folder + '/' + filename + ':/content';
+
+    var uploadResp = UrlFetchApp.fetch(uploadUrl, {
+      method: 'PUT',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      },
+      payload: xlsxBytes,
+      muteHttpExceptions: true
+    });
+
+    var uploadResult = JSON.parse(uploadResp.getContentText());
+    if (uploadResp.getResponseCode() >= 300) {
+      throw new Error('SharePoint upload ล้มเหลว: ' + JSON.stringify(uploadResult));
     }
+
+    // บันทึก log ลง AuditLog
+    var logMsg = 'Monthly backup to SharePoint: ' + (uploadResult.webUrl || filename);
+    logAudit('system', 'backupToSharePoint', logMsg);
+
+    Logger.log('Backup สำเร็จ: ' + uploadResult.webUrl);
+    return { ok: true, file: uploadResult.webUrl, name: filename };
+
+  } catch(err) {
+    Logger.log('Backup ล้มเหลว: ' + err.toString());
+    // ส่ง email แจ้งเตือน admin ถ้า backup ล้มเหลว
+    try {
+      var email = Session.getActiveUser().getEmail();
+      if (email) {
+        MailApp.sendEmail(email,
+          '[SML Birthday] Backup ไป SharePoint ล้มเหลว',
+          'เกิดข้อผิดพลาดในการ backup ไป SharePoint:\n\n' + err.toString()
+            + '\n\nกรุณาตรวจสอบ Script Properties และสิทธิ์ของ Azure App'
+        );
+      }
+    } catch(e){}
+    return { ok: false, error: err.toString() };
   }
+}
 
-  var pointsWs = ensurePointsSheet(ss);
-  var pointsRows = pointsWs.getDataRange().getValues();
-  var pointsIdx = makeIdx(pointsRows[0]);
-  for (var pj = 1; pj < pointsRows.length; pj++) addCandidate(pointsRows[pj][pointsIdx['Name']]);
-
-  var gsWs = ensureGameScoresSheet(ss);
-  var gsRows = gsWs.getDataRange().getValues();
-  var gsIdx = makeIdx(gsRows[0]);
-  for (var gj = 1; gj < gsRows.length; gj++) addCandidate(gsRows[gj][gsIdx['PlayerName']]);
-
-  var sigMap = {}; // ลายเซ็นแบบเพี้ยน -> ชื่อที่ถูกต้อง
-  for (var cname in candidates) sigMap[simulateCorruption(cname)] = cname;
-
-  var report = [];
-  var unmatched = [];
-
-  for (var i = 1; i < pointsRows.length; i++) {
-    var name = String(pointsRows[i][pointsIdx['Name']]);
-    if (!looksCorrupted(name)) continue;
-    if (sigMap.hasOwnProperty(name)) {
-      pointsWs.getRange(i + 1, pointsIdx['Name'] + 1).setValue(sigMap[name]); // เฉพาะคอลัมน์ Name
-      report.push('Points!' + (i + 1) + ': "' + name + '" -> "' + sigMap[name] + '"');
-    } else {
-      unmatched.push('Points!' + (i + 1) + ': "' + name + '"');
+// ── ติดตั้ง Monthly Trigger (เรียกครั้งเดียวจาก Apps Script Editor) ──
+function setupMonthlyBackupTrigger() {
+  // ลบ trigger เก่าที่ชื่อ backupToSharePoint ก่อน (ป้องกัน duplicate)
+  ScriptApp.getProjectTriggers().forEach(function(t) {
+    if (t.getHandlerFunction() === 'backupToSharePoint') {
+      ScriptApp.deleteTrigger(t);
     }
-  }
-
-  for (var j = 1; j < gsRows.length; j++) {
-    var pname = String(gsRows[j][gsIdx['PlayerName']]);
-    if (!looksCorrupted(pname)) continue;
-    if (sigMap.hasOwnProperty(pname)) {
-      gsWs.getRange(j + 1, gsIdx['PlayerName'] + 1).setValue(sigMap[pname]); // เฉพาะคอลัมน์ PlayerName
-      report.push('GameScores!' + (j + 1) + ': "' + pname + '" -> "' + sigMap[pname] + '"');
-    } else {
-      unmatched.push('GameScores!' + (j + 1) + ': "' + pname + '"');
-    }
-  }
-
-  Logger.log(report.length + ' rows fixed:\n' + report.join('\n'));
-  if (unmatched.length) {
-    Logger.log(unmatched.length + ' corrupted rows found but could not be auto-matched ' +
-      '(no clean version of this name exists elsewhere in the sheet yet):\n' + unmatched.join('\n'));
-  }
-  return {fixed: report, unmatched: unmatched};
+  });
+  // สร้าง trigger ใหม่: วันที่ 1 ของทุกเดือน เวลา 01:00–02:00 น.
+  ScriptApp.newTrigger('backupToSharePoint')
+    .timeBased()
+    .onMonthDay(1)
+    .atHour(1)
+    .create();
+  Logger.log('Monthly backup trigger ติดตั้งแล้ว — จะรันทุกวันที่ 1 เวลา 01:xx น.');
 }
